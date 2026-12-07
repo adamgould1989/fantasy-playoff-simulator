@@ -11,7 +11,7 @@ A mobile-first page that answers "what needs to happen in the final week for me 
 - **Odds and badges**: clinched / eliminated / playoff odds. Odds come from every combination of final-week winners. Scores are simulated from each team's season average whenever points decide a tiebreak.
 - Teams are shown by their owner's Sleeper username.
 - Your picks are kept in the page address, so reloading the page doesn't lose them.
-- **Replay finished seasons**: start the final week blank or load the real results, which is how to test on 2025 data.
+- **Finished weeks**: once the final week is over, the real results load by default. Switch to "Start blank" to replay it from scratch, which is how to test on 2025 data.
 
 ## League rules used
 

@@ -45,7 +45,7 @@ const startLeague = initial.league ?? (saved && !HIDDEN_IDS.has(saved) ? saved :
 
 export function App() {
   const [leagueId, setLeagueId] = useState(startLeague);
-  const [mode, setMode] = useState<ReplayMode>(initial.mode ?? 'blank');
+  const [mode, setMode] = useState<ReplayMode>(initial.mode ?? 'actual');
   const [overrides, setOverrides] = useState<Overrides>(initial.overrides);
   const [myTeam, setMyTeam] = useState<RosterId | null>(
     initial.team ?? (Number(store.get(`team:${startLeague}`)) || null),
