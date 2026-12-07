@@ -45,7 +45,7 @@ const startLeague = initial.league ?? (saved && !HIDDEN_IDS.has(saved) ? saved :
 
 export function App() {
   const [leagueId, setLeagueId] = useState(startLeague);
-  const [mode, setMode] = useState<ReplayMode>(initial.mode ?? 'blank');
+  const [pickedMode, setMode] = useState<ReplayMode>(initial.mode ?? 'blank');
   const [overrides, setOverrides] = useState<Overrides>(initial.overrides);
   const [myTeam, setMyTeam] = useState<RosterId | null>(
     initial.team ?? (Number(store.get(`team:${startLeague}`)) || null),
@@ -55,6 +55,10 @@ export function App() {
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [otherId, setOtherId] = useState('');
+  // Replaying a finished week is only offered for past seasons. In the current season the
+  // real scores always count, so the table never goes blank once the final week ends.
+  const replayable = !!league && league.status === 'complete' && league.pastSeason;
+  const mode: ReplayMode = replayable ? pickedMode : 'actual';
 
   const load = (keepOverrides: boolean) => {
     setLoading(true);
@@ -78,7 +82,7 @@ export function App() {
   }, [leagueId]);
 
   useEffect(() => {
-    writeUrl({ league: leagueId, mode: league?.status === 'complete' ? mode : undefined, team: myTeam ?? undefined, overrides });
+    writeUrl({ league: leagueId, mode: replayable ? mode : undefined, team: myTeam ?? undefined, overrides });
   }, [leagueId, mode, myTeam, overrides, league]);
 
   const switchLeague = (id: string) => {
@@ -191,11 +195,11 @@ export function App() {
             <p class="status">
               {league.status === 'live' && <>Week {league.openWeek} is being played. Scores as of {fetchedAt}. </>}
               {league.status === 'upcoming' && <>Week {league.openWeek} hasn't started. </>}
-              {league.status === 'complete' && <>Week {league.openWeek} is over. Replay it from the start, or load the real results. </>}
+              {league.status === 'complete' && (replayable ? <>Week {league.openWeek} is over. Replay it from the start, or load the real results. </> : <>Week {league.openWeek} is over. </>)}
               Top {league.playoffTeams} make the playoffs.
             </p>
             <div class="controls">
-              {league.status === 'complete' && (
+              {replayable && (
                 <div class="seg" role="group" aria-label="Week results">
                   <button aria-pressed={mode === 'blank'} class={mode === 'blank' ? 'is-active' : ''} onClick={() => setMode('blank')}>
                     Start blank

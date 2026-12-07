@@ -124,6 +124,7 @@ export async function loadLeague(leagueId: string, requestedWeek?: number): Prom
     id: leagueId,
     name: league.name,
     season: league.season,
+    pastSeason: Number(state.season) > Number(league.season),
     avatar: league.avatar ? `https://sleepercdn.com/avatars/thumbs/${league.avatar}` : null,
     finalWeek,
     openWeek,
