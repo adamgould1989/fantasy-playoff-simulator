@@ -57,5 +57,7 @@ export interface League {
   unplayedWeeks: number[];
   matchups: FinalMatchup[];
   status: WeekStatus;
+  /** The league's season is over and a newer NFL season has begun (e.g. 2025 now). */
+  pastSeason: boolean;
   fetchedAt: number;
 }
