@@ -2,6 +2,7 @@ import type { FinalMatchup, RosterId } from '../model/types.ts';
 import { minimise, type Term } from './paths.ts';
 import { IN, PTS, type ScenarioResult } from './scenarios.ts';
 import type { H2HLine, TieGroup } from './standings.ts';
+import { pointsVerdict, type PointsNeed } from './pointsNeeds.ts';
 
 export type NameOf = (id: RosterId) => string;
 
@@ -58,8 +59,8 @@ export interface Literal {
 
 export interface PathTerm {
   literals: Literal[];
-  /** For points-dependent terms: who the points tiebreak would be against. */
-  rivals: RosterId[];
+  /** For points-dependent terms: finish above at least `need` of these on points. */
+  points?: { need: number; needs: PointsNeed[] };
 }
 
 export interface Paths {
@@ -83,21 +84,55 @@ export function teamPaths(res: ScenarioResult, me: RosterId): Paths {
   const i = res.ids.indexOf(me);
   const n = res.open.length;
   const inSet = res.outcomes.filter((o) => o.status[i] === IN).map((o) => o.bits);
-  const ptsOutcomes = res.outcomes.filter((o) => o.status[i] === PTS);
+  // Points-dependent outcomes, grouped by exactly what's needed on points so each path
+  // states one requirement. Some turn out not to depend on points at all.
+  const ptsGroups = new Map<string, { points: { need: number; needs: PointsNeed[] }; bits: number[] }>();
+  for (const o of res.outcomes) {
+    if (o.status[i] !== PTS) continue;
+    const v = pointsVerdict(res, o, me);
+    if (v.kind === 'in') inSet.push(o.bits);
+    if (v.kind !== 'needs') continue;
+    const points = { need: v.need, needs: v.needs };
+    const key = JSON.stringify(points);
+    const gr = ptsGroups.get(key) ?? { points, bits: [] };
+    gr.bits.push(o.bits);
+    ptsGroups.set(key, gr);
+  }
   const total = res.outcomes.length;
   if (inSet.length === total) return { kind: 'clinched', inTerms: [], ptsTerms: [] };
-  if (!inSet.length && !ptsOutcomes.length) return { kind: 'eliminated', inTerms: [], ptsTerms: [] };
+  if (!inSet.length && !ptsGroups.size) return { kind: 'eliminated', inTerms: [], ptsTerms: [] };
 
-  const inTerms = minimise(inSet, n).map((t) => ({ literals: termLiterals(res, t, me), rivals: [] }));
-  const ptsTerms = minimise(ptsOutcomes.map((o) => o.bits), n).map((t) => {
-    const rivals = new Set<RosterId>();
-    for (const o of ptsOutcomes) {
-      if ((o.bits & t.care) !== t.value) continue;
-      for (const j of o.rivals.get(i) ?? []) rivals.add(res.ids[j]);
-    }
-    return { literals: termLiterals(res, t, me), rivals: [...rivals] };
-  });
+  const inTerms = minimise(inSet, n).map((t) => ({ literals: termLiterals(res, t, me) }));
+  const ptsTerms = [...ptsGroups.values()].flatMap((gr) =>
+    minimise(gr.bits, n).map((t) => ({ literals: termLiterals(res, t, me), points: gr.points })),
+  );
   return { kind: 'open', inTerms, ptsTerms };
+}
+
+const statText = (s: PointsNeed['stat']) =>
+  s === 'pf' ? 'total points' : 'points per game against the teams tied with you';
+
+/** One plain-English line for a points requirement, from `me`'s point of view. */
+export function pointsNeedText(x: PointsNeed, name: NameOf): string {
+  const r = name(x.rival);
+  const on = statText(x.stat);
+  switch (x.kind) {
+    case 'score-above':
+      return `Score more than ${pts(x.cents)} to finish above ${r} on ${on}.`;
+    case 'rival-below':
+      return `${r} scores less than ${pts(x.cents)}, so you finish above them on ${on}.`;
+    case 'outscore-by':
+      if (x.sameGame) return `Beat ${r} by more than ${pts(x.cents)} to finish above them on ${on}.`;
+      return x.cents === 0
+        ? `Outscore ${r} this week to finish above them on ${on}.`
+        : `Outscore ${r} by more than ${pts(x.cents)} this week to pass them on ${on}.`;
+    case 'not-outscored-by':
+      return x.sameGame
+        ? `Lose to ${r} by less than ${pts(x.cents)} to stay above them on ${on}.`
+        : `${r} doesn't outscore you by more than ${pts(x.cents)} this week, so you stay above them on ${on}.`;
+    case 'ratio':
+      return `Average more than ${r} on ${on}, with this week's game included. Before this week: you ${pts(x.mine[0])} in ${x.mine[1]} ${x.mine[1] === 1 ? 'game' : 'games'}, ${r} ${pts(x.theirs[0])} in ${x.theirs[1]}.`;
+  }
 }
 
 export function literalText(l: Literal, me: RosterId | null, name: NameOf): string {

@@ -4,6 +4,7 @@ import { Agg, rank } from '../src/logic/standings.ts';
 import { runScenarios, IN, OUT, PTS } from '../src/logic/scenarios.ts';
 import { minimise } from '../src/logic/paths.ts';
 import { teamPaths } from '../src/logic/explain.ts';
+import { pointsVerdict, type PointsNeed } from '../src/logic/pointsNeeds.ts';
 
 let week = 0;
 /** Game helper; points in whole numbers. */
@@ -141,5 +142,104 @@ describe('scenarios', () => {
     const oneWins = r.outcomes.find((o) => o.bits === 2)!; // 1 wins, 4 beats 2
     expect(oneWins.status[0]).toBe(IN);
     expect(oneWins.status[1]).toBe(OUT);
+  });
+
+  it('says exactly what is needed on points', () => {
+    // 1 and 2 both 1-0, never played each other; 2 is 15 points ahead going in.
+    const gs = [g(1, 3, 100, 90), g(2, 4, 115, 90)];
+    const r = runScenarios({
+      ids: [1, 2, 3, 4],
+      games: gs,
+      playoffTeams: 1,
+      week: 3,
+      fixed: [],
+      forced: [],
+      open: [{ id: 9, a: 1, b: 3, pa: 0, pb: 0 }, { id: 8, a: 2, b: 4, pa: 0, pb: 0 }],
+    });
+    const p1 = teamPaths(r, 1);
+    // The path where 1 and 2 both win.
+    const t1 = p1.ptsTerms.find((t) => t.literals.length === 2 && t.literals.every((l) => l.winner <= 2))!;
+    expect(t1.points).toEqual({
+      need: 1,
+      needs: [{ rival: 2, stat: 'h2h', kind: 'outscore-by', cents: 1500, sameGame: false }],
+    });
+    const p2 = teamPaths(r, 2);
+    const t2 = p2.ptsTerms.find((t) => t.literals.length === 2 && t.literals.every((l) => l.winner <= 2))!;
+    expect(t2.points!.needs[0]).toMatchObject({ rival: 1, kind: 'not-outscored-by', cents: 1500 });
+  });
+});
+
+describe('points requirements', () => {
+  /** Seeded random league; checks each requirement against the real ranking for random scores. */
+  const rng = (seed: number) => () => {
+    seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+    return seed / 0x7fffffff;
+  };
+  it('agree with the actual standings on random leagues', () => {
+    const rand = rng(42);
+    let needsSeen = 0;
+    for (let league = 0; league < 40; league++) {
+      const ids = [1, 2, 3, 4, 5, 6];
+      const games: Game[] = [];
+      for (let wk = 1; wk <= 3; wk++) {
+        const perm = ids.slice().sort(() => rand() - 0.5);
+        for (let k = 0; k < 6; k += 2) {
+          // Coarse scores so head-to-head points per game can tie exactly.
+          games.push(g(perm[k], perm[k + 1], 100 + 10 * Math.floor(rand() * 4), 100 + 10 * Math.floor(rand() * 4) + 1));
+        }
+      }
+      const perm = ids.slice().sort(() => rand() - 0.5);
+      const open: FinalMatchup[] = [0, 2, 4].map((k, id) => ({ id, a: perm[k], b: perm[k + 1], pa: 0, pb: 0 }));
+      const playoffTeams = 2 + Math.floor(rand() * 2);
+      const res = runScenarios({ ids, games, playoffTeams, week: 4, fixed: [], forced: [], open, samples: 20 });
+      for (const o of res.outcomes) {
+        for (const me of ids) {
+          if (o.status[res.ids.indexOf(me)] !== PTS) continue;
+          const v = pointsVerdict(res, o, me);
+          if (v.kind === 'needs') needsSeen++;
+          for (let s = 0; s < 50; s++) {
+            const score = new Map<number, number>();
+            const agg = res.base.clone();
+            open.forEach((m, k) => {
+              let x = 8000 + Math.floor(rand() * 8000);
+              let y = 8000 + Math.floor(rand() * 8000);
+              if (x === y) x++;
+              if (x > y === Boolean((o.bits >> k) & 1)) [x, y] = [y, x];
+              score.set(m.a, x);
+              score.set(m.b, y);
+              agg.add({ week: 4, a: m.a, b: m.b, pa: x, pb: y, winner: x > y ? 'a' : 'b' });
+            });
+            const actual = rank(agg, false).order.slice(0, playoffTeams).includes(me);
+            const ok = (x: PointsNeed) => {
+              const mine = score.get(me)!;
+              const theirs = score.get(x.rival)!;
+              switch (x.kind) {
+                case 'score-above': return mine > x.cents;
+                case 'rival-below': return theirs < x.cents;
+                case 'outscore-by': return mine - theirs > x.cents;
+                case 'not-outscored-by': return theirs - mine < x.cents;
+                case 'ratio': return (x.mine[0] + mine) / (x.mine[1] + 1) > (x.theirs[0] + theirs) / (x.theirs[1] + 1);
+              }
+            };
+            // A score exactly on a threshold falls to the next tiebreak; too rare to describe.
+            const onEdge = (x: PointsNeed) => {
+              const mine = score.get(me)!;
+              const theirs = score.get(x.rival)!;
+              switch (x.kind) {
+                case 'score-above': return mine === x.cents;
+                case 'rival-below': return theirs === x.cents;
+                case 'outscore-by': return mine - theirs === x.cents;
+                case 'not-outscored-by': return theirs - mine === x.cents;
+                case 'ratio': return (x.mine[0] + mine) * (x.theirs[1] + 1) === (x.theirs[0] + theirs) * (x.mine[1] + 1);
+              }
+            };
+            if (v.kind === 'needs' && v.needs.some(onEdge)) continue;
+            const predicted = v.kind === 'in' ? true : v.kind === 'out' ? false : v.needs.filter(ok).length >= v.need;
+            expect(predicted).toBe(actual);
+          }
+        }
+      }
+    }
+    expect(needsSeen).toBeGreaterThan(20);
   });
 });

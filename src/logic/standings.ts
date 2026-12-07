@@ -130,7 +130,7 @@ export interface Ranking {
 }
 
 /** Indices grouped by equal overall win%, best first. */
-function winGroups(agg: Agg): number[][] {
+export function winGroups(agg: Agg): number[][] {
   const idx = Array.from({ length: agg.n }, (_, i) => i);
   idx.sort((x, y) => {
     const [a, b] = winFrac(agg, x);

@@ -1,6 +1,6 @@
 import type { RosterId, Team } from '../model/types.ts';
 import { conditionalOdds, type ScenarioResult } from '../logic/scenarios.ts';
-import { literalText, teamPaths, type PathTerm } from '../logic/explain.ts';
+import { literalText, pointsNeedText, teamPaths, type PathTerm } from '../logic/explain.ts';
 import { oddsText } from './marks.tsx';
 
 interface Props {
@@ -14,6 +14,21 @@ interface Props {
 
 const pct = (p: number) => (p >= 0.995 && p < 1 ? '>99%' : p <= 0.005 && p > 0 ? '<1%' : `${Math.round(p * 100)}%`);
 
+function PointsNeeds({ points, name }: { points: NonNullable<PathTerm['points']>; name: (id: RosterId) => string }) {
+  const { need, needs } = points;
+  if (needs.length === 1) return <p class="points-need">{pointsNeedText(needs[0], name)}</p>;
+  return (
+    <div class="points-need">
+      <p>{need === needs.length ? 'You need all of these:' : need === 1 ? 'You need at least one of these:' : `You need at least ${need} of these:`}</p>
+      <ul>
+        {needs.map((x, k) => (
+          <li key={k}>{pointsNeedText(x, name)}</li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
 function Terms({ terms, me, name }: { terms: PathTerm[]; me: RosterId; name: (id: RosterId) => string }) {
   return (
     <ol class="terms">
@@ -25,12 +40,12 @@ function Terms({ terms, me, name }: { terms: PathTerm[]; me: RosterId; name: (id
               ? 'whatever happens'
               : t.literals.map((l, j) => (
                   <span key={j} class="lit">
-                    {j > 0 && <span class="and"> and </span>}
+                    {j > 0 && <span class="and">and </span>}
                     {literalText(l, me, name)}
                   </span>
                 ))}
           </span>
-          {t.rivals.length > 0 && <span class="rivals">Points decide it against {t.rivals.map(name).join(', ')}</span>}
+          {t.points && <PointsNeeds points={t.points} name={name} />}
         </li>
       ))}
     </ol>

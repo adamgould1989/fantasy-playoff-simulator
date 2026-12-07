@@ -39,6 +39,10 @@ export interface ScenarioResult {
   outcomes: Outcome[];
   odds: Map<RosterId, number>;
   badge: Map<RosterId, 'clinched' | 'eliminated' | 'alive'>;
+  /** Season so far plus fixed results, before any open or forced matchup. */
+  base: Agg;
+  forced: ScenarioInput['forced'];
+  playoffTeams: number;
 }
 
 interface ScoreModel {
@@ -178,7 +182,7 @@ export function runScenarios(input: ScenarioInput): ScenarioResult {
     badge.set(id, all(IN) ? 'clinched' : all(OUT) ? 'eliminated' : 'alive');
   });
 
-  return { ids, open, pa, outcomes, odds, badge };
+  return { ids, open, pa, outcomes, odds, badge, base, forced, playoffTeams };
 }
 
 /** For one team: P(in) given each side of every open matchup. */
