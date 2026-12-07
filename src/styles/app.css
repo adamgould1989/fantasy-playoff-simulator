@@ -9,6 +9,7 @@
   --red: #c8102e;
   --green: #0e7a43;
   --line: #c8102e;
+  --bye: #0e7a43;
   --tint: #e4ecff;
   --tray: #dde3e8;
   --tray-edge: #b9c3cc;
@@ -29,6 +30,7 @@
     --red: #ff8f8f;
     --green: #93e2b4;
     --line: #f2d16b;
+    --bye: #93e2b4;
     --tint: #2c4039;
     --tray: #13201c;
     --tray-edge: #0b1411;
@@ -284,7 +286,7 @@ select {
 .table-head,
 .row-btn {
   display: grid;
-  grid-template-columns: 1.375rem 24px minmax(0, 1fr) 2.9rem 3.4rem 2.7rem;
+  grid-template-columns: 1.375rem 24px minmax(0, 1fr) 2.9rem 3.4rem 3.1rem;
   align-items: center;
   column-gap: 8px;
 }
@@ -386,6 +388,25 @@ select {
 }
 
 .odds {
+  font-weight: 700;
+}
+
+.odds-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  line-height: 1.15;
+}
+
+/* Bye chances sit under the playoff odds, quieter. */
+.bye-odds {
+  color: var(--muted);
+  font-size: 0.75rem;
+  white-space: nowrap;
+}
+
+.bye-odds.is-clinched {
+  color: var(--bye);
   font-weight: 700;
 }
 
@@ -507,6 +528,16 @@ select {
   stroke-linecap: round;
 }
 
+.cut.cut-bye path {
+  stroke: var(--bye);
+  stroke-width: 2.5px;
+  stroke-dasharray: 7 6;
+}
+
+.cut.cut-bye span {
+  color: var(--bye);
+}
+
 .cut span {
   position: absolute;
   right: 4px;
@@ -561,6 +592,18 @@ select {
 .in-list li.is-me {
   border-color: var(--blue);
   background: var(--tint);
+}
+
+.in-list li.has-bye {
+  border-color: var(--bye);
+  border-width: 2px;
+}
+
+.bye-tag {
+  margin-left: 6px;
+  color: var(--bye);
+  font-family: var(--hand);
+  font-weight: 700;
 }
 
 .hint {
@@ -764,6 +807,19 @@ select {
   margin: 0;
   font-size: 1.75rem;
   line-height: 1.15;
+}
+
+.verdict-bye {
+  margin: 4px 0 0;
+  color: var(--bye);
+  font-size: 1.25rem;
+  line-height: 1.2;
+}
+
+/* The bye figures sit straight under the playoff ones as a second row. */
+.own-game + .own-game {
+  margin-top: 0;
+  border-top: 0;
 }
 
 .own-game {

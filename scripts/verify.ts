@@ -49,6 +49,13 @@ for (const [label, id] of LEAGUES) {
   const same = inBracket.size === ours.size && [...ours].every((t) => inBracket.has(t));
   console.log(same ? '  Playoff teams match Sleeper’s bracket.' : `  Playoff teams differ. Sleeper: ${[...inBracket].map(name).join(', ')}`);
 
+  // Byes: teams in round 2 that didn't play in round 1.
+  const r1 = new Set(bracket.filter((m) => m.r === 1).flatMap((m) => [m.t1, m.t2]));
+  const byeTeams = new Set(bracket.filter((m) => m.r === 2).flatMap((m) => [m.t1, m.t2]).filter((t) => typeof t === 'number' && !r1.has(t)));
+  const ourByes = new Set(r.order.slice(0, league.byes));
+  const byesSame = byeTeams.size === ourByes.size && [...ourByes].every((t) => byeTeams.has(t));
+  console.log(byesSame ? `  Byes (${league.byes}) match Sleeper’s bracket.` : `  Byes differ. Ours: ${[...ourByes].map(name).join(', ')}; Sleeper: ${[...byeTeams].map(name).join(', ')}`);
+
   // Scenario engine as of the penultimate week (everything open).
   const roles = league.matchups.map((m) => matchupRole(league, 'blank', m, undefined));
   const t0 = performance.now();

@@ -50,6 +50,8 @@ export interface League {
   /** The week being treated as the final regular-season week. */
   openWeek: number;
   playoffTeams: number;
+  /** Top seeds that skip the first playoff round (0 if none). */
+  byes: number;
   teams: Team[];
   /** Played games from weeks before openWeek. */
   games: Game[];

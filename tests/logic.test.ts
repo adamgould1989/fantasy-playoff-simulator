@@ -4,6 +4,7 @@ import { Agg, rank } from '../src/logic/standings.ts';
 import { runScenarios, IN, OUT, PTS } from '../src/logic/scenarios.ts';
 import { minimise } from '../src/logic/paths.ts';
 import { teamPaths } from '../src/logic/explain.ts';
+import { byeCount } from '../src/api/sleeper.ts';
 import { pointsVerdict, type PointsNeed } from '../src/logic/pointsNeeds.ts';
 
 let week = 0;
@@ -241,5 +242,11 @@ describe('points requirements', () => {
       }
     }
     expect(needsSeen).toBeGreaterThan(20);
+  });
+});
+
+describe('byes', () => {
+  it('fills the first round up to a power of two', () => {
+    expect([4, 6, 8, 10, 12].map(byeCount)).toEqual([0, 2, 0, 6, 4]);
   });
 });

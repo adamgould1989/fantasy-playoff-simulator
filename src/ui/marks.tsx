@@ -12,9 +12,9 @@ export function Ring() {
   );
 }
 
-export function CutLine({ label }: { label: string }) {
+export function CutLine({ label, kind = 'playoff' }: { label: string; kind?: 'playoff' | 'bye' }) {
   return (
-    <li class="cut" aria-label={label}>
+    <li class={`cut cut-${kind}`} aria-label={label}>
       <svg viewBox="0 0 400 16" preserveAspectRatio="none" aria-hidden="true">
         <path
           d="M2 9 C 40 5, 80 12, 130 8 S 220 4, 270 9 S 360 12, 398 7"

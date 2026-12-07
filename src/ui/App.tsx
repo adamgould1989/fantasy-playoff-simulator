@@ -106,7 +106,7 @@ export function App() {
     return { agg, ranking: rank(agg) };
   }, [league, mode, overrides]);
 
-  const scen: ScenarioResult | null = useMemo(() => {
+  const scens = useMemo(() => {
     if (!league) return null;
     const fixed: Game[] = [];
     const forced: ScenarioInput['forced'] = [];
@@ -118,7 +118,7 @@ export function App() {
       else open.push(m);
     }
     if (open.length > 10) return null;
-    return runScenarios({
+    const input: ScenarioInput = {
       ids: league.teams.map((t) => t.id),
       games: league.games,
       playoffTeams: league.playoffTeams,
@@ -126,25 +126,35 @@ export function App() {
       fixed,
       forced,
       open,
-    });
+    };
+    return {
+      playoffs: runScenarios(input),
+      // A bye is the same question with the line drawn after the bye seeds.
+      bye: league.byes > 0 ? runScenarios({ ...input, playoffTeams: league.byes }) : null,
+    };
   }, [league, mode, overrides]);
+
+  const scen: ScenarioResult | null = scens?.playoffs ?? null;
+  const byeScen: ScenarioResult | null = scens?.bye ?? null;
 
   // Paths ignore picks and live/real final-week scores: only weeks before the final week count.
   const preWeek = useMemo(() => {
     if (!league) return null;
     const ids = league.teams.map((t) => t.id);
     if (league.matchups.length > 10) return null;
+    const input: ScenarioInput = {
+      ids,
+      games: league.games,
+      playoffTeams: league.playoffTeams,
+      week: league.openWeek,
+      fixed: [],
+      forced: [],
+      open: league.matchups,
+    };
     return {
       order: rank(Agg.from(ids, league.games), false).order,
-      scen: runScenarios({
-        ids,
-        games: league.games,
-        playoffTeams: league.playoffTeams,
-        week: league.openWeek,
-        fixed: [],
-        forced: [],
-        open: league.matchups,
-      }),
+      scen: runScenarios(input),
+      bye: league.byes > 0 ? runScenarios({ ...input, playoffTeams: league.byes }) : null,
     };
   }, [league]);
 
@@ -259,7 +269,9 @@ export function App() {
                 agg={table.agg}
                 ranking={table.ranking}
                 scen={scen}
+                byeScen={byeScen}
                 playoffTeams={league.playoffTeams}
+                byes={league.byes}
                 myTeam={myTeam}
                 onPickTeam={(id) => {
                   pickTeam(id);
@@ -275,13 +287,14 @@ export function App() {
                 overrides={overrides}
                 scen={scen}
                 inNow={table.ranking.order.slice(0, league.playoffTeams)}
+                byes={league.byes}
                 myTeam={myTeam}
                 onChange={setOverride}
                 onReset={() => setOverrides({})}
               />
             )}
             {tab === 'paths' && preWeek && (
-              <Paths teams={teams} order={preWeek.order} scen={preWeek.scen} me={myTeam} week={league.openWeek} onPickTeam={pickTeam} />
+              <Paths teams={teams} order={preWeek.order} scen={preWeek.scen} byeScen={preWeek.bye} me={myTeam} week={league.openWeek} onPickTeam={pickTeam} />
             )}
           </>
         )}

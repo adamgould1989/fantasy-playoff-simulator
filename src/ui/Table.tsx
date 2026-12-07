@@ -11,7 +11,10 @@ interface Props {
   agg: Agg;
   ranking: Ranking;
   scen: ScenarioResult | null;
+  /** Same question for a first-round bye; null when the league has no byes. */
+  byeScen: ScenarioResult | null;
   playoffTeams: number;
+  byes: number;
   myTeam: RosterId | null;
   onPickTeam: (id: RosterId) => void;
 }
@@ -58,7 +61,7 @@ function TieNote({ group, name }: { group: TieGroup; name: NameOf }) {
   );
 }
 
-export function Table({ teams, agg, ranking, scen, playoffTeams, myTeam, onPickTeam }: Props) {
+export function Table({ teams, agg, ranking, scen, byeScen, playoffTeams, byes, myTeam, onPickTeam }: Props) {
   const name = (id: RosterId) => teams.get(id)?.name ?? `Team ${id}`;
   const groupAt = new Map<number, TieGroup>();
   for (const g of ranking.groups) groupAt.set(g.start + g.members.length - 1, g);
@@ -100,10 +103,18 @@ export function Table({ teams, agg, ranking, scen, playoffTeams, myTeam, onPickT
                   </span>
                   <span class="num">{record(agg.w[i], agg.l[i], agg.t[i])}</span>
                   <span class="num pf">{(agg.pf[i] / 100).toFixed(1)}</span>
-                  <span class={`num odds odds-${badge ?? 'none'}`}>{oddsText(scen?.odds.get(id), badge)}</span>
+                  <span class="odds-cell">
+                    <span class={`num odds odds-${badge ?? 'none'}`}>{oddsText(scen?.odds.get(id), badge)}</span>
+                    {byeScen && byeScen.badge.get(id) !== 'eliminated' && (
+                      <span class={`num bye-odds${byeScen.badge.get(id) === 'clinched' ? ' is-clinched' : ''}`}>
+                        {byeScen.badge.get(id) === 'clinched' ? 'Bye' : `bye ${oddsText(byeScen.odds.get(id), 'alive')}`}
+                      </span>
+                    )}
+                  </span>
                 </button>
               </li>
               {group && <TieNote group={group} name={name} />}
+              {byes > 0 && pos === byes - 1 && <CutLine label="bye line" kind="bye" />}
               {pos === playoffTeams - 1 && pos < ranking.order.length - 1 && <CutLine label="playoff line" />}
             </Fragment>
           );
