@@ -10,10 +10,9 @@ import { Week } from './Week.tsx';
 import { Paths } from './Paths.tsx';
 
 // `hidden` keeps a league out of the switcher (it still loads from a direct #l= link).
-// The 2026 leagues are hidden until their final week is close enough to be useful.
 const PRESETS = [
-  { id: '1312885134466256896', label: 'Redraft 2026', hidden: true },
-  { id: '1312401717450522624', label: 'Dynasty 2026', hidden: true },
+  { id: '1312885134466256896', label: 'Redraft 2026', hidden: false },
+  { id: '1312401717450522624', label: 'Dynasty 2026', hidden: false },
   { id: '1233074781964750848', label: 'Redraft 2025', hidden: false },
   { id: '1180474001524310016', label: 'Dynasty 2025', hidden: false },
 ];
