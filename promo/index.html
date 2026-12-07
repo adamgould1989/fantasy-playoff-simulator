@@ -1,0 +1,641 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Who's In? promo</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Kalam:wght@700&family=Barlow+Semi+Condensed:wght@500;600;700&display=swap" rel="stylesheet">
+<style>
+  body { margin: 0; background: #0b100e; color: #ddd; font-family: 'Barlow Semi Condensed', sans-serif; display: flex; gap: 24px; padding: 16px; }
+  canvas { height: calc(100vh - 32px); aspect-ratio: 9 / 16; background: #000; }
+  .side { display: flex; flex-direction: column; gap: 12px; }
+  button { font: 600 20px 'Barlow Semi Condensed', sans-serif; padding: 12px 20px; border-radius: 999px; border: 0; cursor: pointer; }
+  #status { font-size: 18px; max-width: 320px; }
+</style>
+</head>
+<body>
+<canvas id="c" width="1080" height="1920"></canvas>
+<div class="side">
+  <button id="play">Preview</button>
+  <button id="rec">Record video</button>
+  <div id="status">Loading…</div>
+</div>
+<script>
+// ───────────────────────── Setup ─────────────────────────
+const W = 1080, H = 1920;
+const cv = document.getElementById('c');
+const ctx = cv.getContext('2d');
+const statusEl = document.getElementById('status');
+const BPM = 96, BEAT = 60 / BPM, BAR = BEAT * 4;
+const END = 85;
+
+const CHALK = '#17231f', INK = '#f4f1e6', YELLOW = '#f2d16b', RED = '#e0332f', GREEN = '#93e2b4', MUTED = '#9fb3aa';
+const HAND = "'Kalam', cursive", UI = "'Barlow Semi Condensed', sans-serif";
+
+const shots = {};
+const loadImg = (k) => new Promise((ok, bad) => { const i = new Image(); i.onload = () => { shots[k] = i; ok(); }; i.onerror = bad; i.src = `shots/${k}.jpg`; });
+
+// Chalkboard texture, drawn once.
+const tex = document.createElement('canvas');
+tex.width = W; tex.height = H;
+(() => {
+  const t = tex.getContext('2d');
+  t.fillStyle = CHALK; t.fillRect(0, 0, W, H);
+  let s = 7;
+  const r = () => ((s = (s * 16807) % 2147483647) / 2147483647);
+  for (let k = 0; k < 900; k++) {
+    t.strokeStyle = `rgba(255,255,255,${0.012 + r() * 0.025})`;
+    t.lineWidth = 1 + r() * 18;
+    t.beginPath();
+    const x = r() * W, y = r() * H;
+    t.moveTo(x, y);
+    t.lineTo(x + (r() - 0.5) * 300, y + (r() - 0.5) * 80);
+    t.stroke();
+  }
+  const g = t.createRadialGradient(W / 2, H / 2, H * 0.2, W / 2, H / 2, H * 0.75);
+  g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(1, 'rgba(0,0,0,0.55)');
+  t.fillStyle = g; t.fillRect(0, 0, W, H);
+})();
+
+// ───────────────────────── Easing ─────────────────────────
+const clamp = (x, a = 0, b = 1) => Math.max(a, Math.min(b, x));
+const lerp = (a, b, t) => a + (b - a) * t;
+const eOut = (t) => 1 - Math.pow(1 - clamp(t), 3);
+const eInOut = (t) => { t = clamp(t); return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2; };
+const eBack = (t) => { t = clamp(t); const c1 = 1.70158, c3 = c1 + 1; return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2); };
+// Drum pulse from the title to the outro: 1 on each half bar, decaying.
+const pulse = (t) => (t < 5 || t >= 77.5 ? 0 : Math.exp(-((t - 5) % (BEAT * 2)) * 7));
+
+// ───────────────────────── Marker marks ─────────────────────────
+// The site's own hand-drawn ring, as cubic segments in a 200×60 box.
+const RING = [[14, 34], [[10, 12], [70, 4], [120, 6]], [[170, 8], [196, 20], [190, 36]], [[184, 52], [120, 58], [70, 55]], [[28, 52], [6, 44], [16, 26]], [[22, 16], [40, 11], [56, 9]]];
+function ringPoints(b) {
+  const pad = 0.28;
+  const X = (x) => b.x - b.w * pad + (x / 200) * b.w * (1 + 2 * pad);
+  const Y = (y) => b.y - b.h * pad + (y / 60) * b.h * (1 + 2 * pad);
+  const pts = [];
+  let p0 = RING[0];
+  for (const seg of RING.slice(1)) {
+    const [c1, c2, p3] = seg;
+    for (let i = 0; i <= 24; i++) {
+      const t = i / 24, u = 1 - t;
+      const x = u * u * u * p0[0] + 3 * u * u * t * c1[0] + 3 * u * t * t * c2[0] + t * t * t * p3[0];
+      const y = u * u * u * p0[1] + 3 * u * u * t * c1[1] + 3 * u * t * t * c2[1] + t * t * t * p3[1];
+      pts.push([X(x), Y(y)]);
+    }
+    p0 = p3;
+  }
+  return pts;
+}
+function underlinePoints(b) {
+  const pts = [];
+  for (let i = 0; i <= 60; i++) {
+    const t = i / 60;
+    pts.push([b.x + t * b.w, b.y + b.h + Math.sin(t * 9) * 4 + t * 3]);
+  }
+  return pts;
+}
+function strokePartial(pts, p, color, width) {
+  const n = Math.floor(pts.length * clamp(p));
+  if (n < 2) return;
+  ctx.save();
+  ctx.strokeStyle = color; ctx.lineWidth = width; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  ctx.beginPath(); ctx.moveTo(pts[0][0], pts[0][1]);
+  for (let i = 1; i < n; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+  ctx.stroke(); ctx.restore();
+}
+
+// ───────────────────────── Text ─────────────────────────
+function words(text, x, y, size, t, opts = {}) {
+  // Words pop in one after another; t is seconds since the line started.
+  const { font = HAND, weight = 700, color = INK, align = 'center', stagger = 0.09, maxW = 940 } = opts;
+  ctx.save();
+  ctx.font = `${weight} ${size}px ${font}`;
+  ctx.textBaseline = 'alphabetic';
+  // Wrap.
+  const lines = [];
+  let line = [];
+  for (const w of text.split(' ')) {
+    const test = [...line, w].join(' ');
+    if (ctx.measureText(test).width > maxW && line.length) { lines.push(line); line = [w]; } else line.push(w);
+  }
+  lines.push(line);
+  let k = 0;
+  // Canvas can measure a trailing space as zero, so measure the gap between two letters instead.
+  const gap = ctx.measureText('a a').width - ctx.measureText('aa').width;
+  lines.forEach((ws, li) => {
+    const lineW = ctx.measureText(ws.join(' ')).width;
+    let cx = align === 'center' ? x - lineW / 2 : x;
+    const ly = y + li * size * 1.12;
+    for (const w of ws) {
+      const p = eBack((t - k * stagger) / 0.35);
+      const ww = ctx.measureText(w).width + gap;
+      if (p > 0) {
+        ctx.save();
+        ctx.globalAlpha = clamp((t - k * stagger) / 0.15);
+        ctx.translate(cx + ctx.measureText(w).width / 2, ly - size * 0.35);
+        ctx.scale(p, p);
+        ctx.fillStyle = color;
+        ctx.fillText(w, -ctx.measureText(w).width / 2, size * 0.35);
+        ctx.restore();
+      }
+      cx += ww; k++;
+    }
+  });
+  ctx.restore();
+  return lines.length;
+}
+
+// ───────────────────────── Screens ─────────────────────────
+const FULL = { x: 330, y: 0, w: 900, h: 772 };
+function shotRect(crop, cy, maxW = 1010, maxH = 960) {
+  let w = maxW, h = (w * crop.h) / crop.w;
+  if (h > maxH) { h = maxH; w = (h * crop.w) / crop.h; }
+  return { x: (W - w) / 2, y: cy - h / 2, w, h };
+}
+function drawShot(img, crop, r, alpha = 1, tilt = 0, scale = 1) {
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.translate(r.x + r.w / 2, r.y + r.h / 2);
+  ctx.rotate(tilt); ctx.scale(scale, scale);
+  ctx.translate(-r.w / 2, -r.h / 2);
+  ctx.shadowColor = 'rgba(0,0,0,0.55)'; ctx.shadowBlur = 50; ctx.shadowOffsetY = 18;
+  ctx.fillStyle = '#f2f5f7';
+  ctx.beginPath(); ctx.roundRect(-10, -10, r.w + 20, r.h + 20, 30); ctx.fill();
+  ctx.shadowColor = 'transparent';
+  ctx.beginPath(); ctx.roundRect(0, 0, r.w, r.h, 22); ctx.clip();
+  ctx.drawImage(img, crop.x, crop.y, crop.w, crop.h, 0, 0, r.w, r.h);
+  ctx.restore();
+}
+// Map a box in screenshot pixels to canvas pixels for a drawn shot.
+function mapBox(b, crop, r) {
+  const sx = r.w / crop.w, sy = r.h / crop.h;
+  return { x: r.x + (b.x - crop.x) * sx, y: r.y + (b.y - crop.y) * sy, w: b.w * sx, h: b.h * sy };
+}
+
+// ───────────────────────── Storyboard ─────────────────────────
+// Each feature: a title that stays up, and shots held long enough to read.
+const T_TITLE = 5, T_FEAT = 10, T_RECAP = 72.5, T_OUT = 77.5;
+const FEATURES = [
+  { t0: 10, t1: 18, n: 1, title: 'Live table', shots: [
+    { img: 's01', t0: 10, t1: 14, sub: 'Every tiebreak applied, the moment scores land.', crop: { x: 330, y: 120, w: 900, h: 652 }, to: { x: 330, y: 40, w: 900, h: 652 } },
+    { img: 's02', t0: 14, t1: 18, sub: 'Top 2 get a first-round bye.', crop: FULL, marks: [{ kind: 'ring', box: { x: 1088, y: 510, w: 100, h: 40 }, at: 15 }] },
+  ] },
+  { t0: 18, t1: 27, n: 2, title: 'Tied? It tells you why.', shots: [
+    { img: 's04', t0: 18, t1: 22, sub: 'Head-to-head, points per game, total points.', crop: FULL, to: { x: 360, y: 52, w: 840, h: 720 } },
+    { img: 's05', t0: 22, t1: 27, sub: 'All in plain English.', crop: { x: 330, y: 160, w: 900, h: 612 }, marks: [{ kind: 'under', box: { x: 406, y: 612, w: 712, h: 44 }, at: 23.2 }] },
+  ] },
+  { t0: 27, t1: 35, n: 3, title: 'Odds for every team', shots: [
+    { img: 's03', t0: 27, t1: 31, sub: 'Every possible final-week result, simulated.', crop: FULL },
+    { img: 's03', t0: 31, t1: 35, sub: 'Including your chance of a bye.', crop: FULL, to: { x: 700, y: 326, w: 520, h: 446 }, marks: [{ kind: 'ring', box: { x: 1130, y: 490, w: 62, h: 52 }, at: 33.2 }] },
+  ] },
+  { t0: 35, t1: 52.5, n: 4, title: 'What if?', shots: [
+    { img: 's06', t0: 35, t1: 39, sub: 'Tap a team to pick the winner.', crop: FULL },
+    { img: 's07', t0: 39, t1: 43.5, sub: 'Watch the playoff picture move.', crop: FULL, marks: [{ kind: 'ring', box: { x: 362, y: 258, w: 380, h: 48 }, at: 40 }] },
+    { img: 's09', t0: 43.5, t1: 47.5, sub: 'Pick as many as you like.', crop: FULL },
+    { img: 's10', t0: 47.5, t1: 52.5, sub: 'Or set the exact scores.', crop: { x: 330, y: 300, w: 900, h: 472 }, marks: [{ kind: 'under', box: { x: 372, y: 600, w: 812, h: 60 }, at: 48.6 }] },
+  ] },
+  { t0: 52.5, t1: 72.5, n: 5, title: 'Your path to the playoffs', shots: [
+    { img: 's12', t0: 52.5, t1: 57, sub: 'Pick your team. Get your odds.', crop: FULL, marks: [{ kind: 'ring', box: { x: 712, y: 284, w: 92, h: 48 }, at: 53.6 }] },
+    { img: 's13', t0: 57, t1: 62, sub: 'Exactly which results get you in.', crop: FULL },
+    { img: 's14', t0: 62, t1: 67.5, sub: 'Byes too, down to the last point.', crop: { x: 330, y: 130, w: 900, h: 642 }, marks: [{ kind: 'under', box: { x: 384, y: 690, w: 300, h: 38 }, at: 63.5 }] },
+    { img: 's15', t0: 67.5, t1: 72.5, sub: 'And who to root for.', crop: { x: 330, y: 120, w: 900, h: 520 }, marks: [{ kind: 'ring', box: { x: 1132, y: 222, w: 66, h: 40 }, at: 68.6 }] },
+  ] },
+];
+
+// ───────────────────────── Scenes ─────────────────────────
+function drawIntro(t) {
+  const lines = [
+    { at: 0.4, text: 'Week 14.', size: 150, y: 760 },
+    { at: 1.6, text: '12 teams.', size: 150, y: 940 },
+    { at: 2.8, text: '6 playoff spots.', size: 120, y: 1110 },
+  ];
+  for (const l of lines) if (t >= l.at) words(l.text, W / 2, l.y, l.size, t - l.at, { color: t > 3.9 ? MUTED : INK });
+  if (t >= 3.9) {
+    words("Who's in?", W / 2, 1390, 200, t - 3.9, { color: YELLOW, stagger: 0.12 });
+    ctx.save();
+    ctx.font = `700 200px ${HAND}`;
+    const w = ctx.measureText("Who's in?").width;
+    ctx.restore();
+    strokePartial(underlinePoints({ x: W / 2 - w / 2, y: 1360, w, h: 50 }), (t - 4.25) / 0.5, RED, 14);
+  }
+  // Fade in from black.
+  if (t < 0.8) { ctx.fillStyle = `rgba(0,0,0,${1 - t / 0.8})`; ctx.fillRect(0, 0, W, H); }
+}
+
+function drawTitle(t) {
+  const lt = t - T_TITLE;
+  const s = eBack(lt / 0.6);
+  ctx.save();
+  ctx.translate(W / 2, 860);
+  ctx.scale(s * (1 + pulse(t) * 0.025), s * (1 + pulse(t) * 0.025));
+  ctx.rotate(-0.04);
+  ctx.font = `700 180px ${HAND}`;
+  ctx.fillStyle = INK; ctx.textAlign = 'center';
+  ctx.fillText("Who's In?", 0, 0);
+  ctx.restore();
+  ctx.save();
+  ctx.font = `700 180px ${HAND}`;
+  const w = ctx.measureText("Who's In?").width;
+  ctx.restore();
+  strokePartial(ringPoints({ x: W / 2 - w / 2 + 20, y: 700, w: w - 40, h: 200 }), (lt - 0.4) / 0.8, RED, 12);
+  if (lt > 1.0) words('The final-week playoff simulator', W / 2, 1120, 64, lt - 1.0, { font: UI, weight: 600, color: MUTED, stagger: 0.06 });
+  if (lt > 1.6) words('for ShivaNout fantasy', W / 2, 1200, 64, lt - 1.6, { font: UI, weight: 600, color: MUTED, stagger: 0.06 });
+  const out = clamp((T_FEAT - t) / 0.4);
+  if (out < 1) { ctx.fillStyle = `rgba(23,35,31,${1 - out})`; ctx.fillRect(0, 0, W, H); }
+}
+
+function drawFeature(f, t) {
+  const lt = t - f.t0;
+  const out = clamp((f.t1 - t) / 0.4);
+  ctx.save();
+  ctx.globalAlpha = out;
+  ctx.font = `700 40px ${UI}`; ctx.fillStyle = YELLOW; ctx.textAlign = 'left';
+  ctx.fillText(`${f.n} / 5`, 70, 230);
+  ctx.restore();
+  ctx.save(); ctx.globalAlpha = out;
+  const nLines = words(f.title, W / 2, 360, f.title.length > 18 ? 104 : 130, lt, { stagger: 0.08 });
+  ctx.restore();
+  const subY = 360 + (nLines - 1) * 120 + 110;
+
+  for (const sh of f.shots) {
+    if (t < sh.t0 - 0.001 || t >= sh.t1) continue;
+    const st = t - sh.t0, d = sh.t1 - sh.t0;
+    const first = sh === f.shots[0];
+    const last = sh === f.shots[f.shots.length - 1];
+    // Pans move gently and then hold so the screen can be read.
+    const pp = eInOut(st / Math.min(d * 0.6, 2.2));
+    const crop = sh.to ? {
+      x: lerp(sh.crop.x, sh.to.x, pp), y: lerp(sh.crop.y, sh.to.y, pp),
+      w: lerp(sh.crop.w, sh.to.w, pp), h: lerp(sh.crop.h, sh.to.h, pp),
+    } : sh.crop;
+    const r = shotRect(sh.crop, 1200);
+    const enter = first ? eBack(st / 0.6) : 1;
+    const rr = { ...r, y: r.y + (1 - enter) * 700 };
+    const tilt = (f.n % 2 ? -1 : 1) * 0.012;
+    // Crossfade between shots in the same feature.
+    const fadeIn = first ? 1 : clamp(st / 0.35);
+    const fadeOut = last ? 1 : clamp((sh.t1 - t) / 0.35);
+    const alpha = out * fadeIn * fadeOut;
+    drawShot(shots[sh.img], crop, rr, alpha, tilt, 1 + 0.02 * (st / d));
+    ctx.save(); ctx.globalAlpha = out * Math.min(fadeIn, fadeOut);
+    words(sh.sub, W / 2, subY, 58, st - 0.15, { font: UI, weight: 600, color: MUTED, stagger: 0.05 });
+    ctx.restore();
+    for (const m of sh.marks ?? []) {
+      const b = mapBox(m.box, crop, { ...rr, x: rr.x, y: rr.y });
+      const p = (t - m.at) / 0.6;
+      ctx.save(); ctx.globalAlpha = alpha;
+      if (m.kind === 'ring') strokePartial(ringPoints(b), p, RED, 8);
+      else strokePartial(underlinePoints(b), p, RED, 9);
+      ctx.restore();
+    }
+  }
+}
+
+const RECAP = [
+  { at: 72.5, text: 'Every tiebreak.' },
+  { at: 73.75, text: 'Every path.' },
+  { at: 75, text: 'Every what if.' },
+  { at: 76.25, text: "Who's in?" },
+];
+const FLASH = ['s01', 's04', 's07', 's12', 's14', 's15', 's10', 's02'];
+function drawRecap(t) {
+  const k = Math.floor((t - T_RECAP) / BEAT) % FLASH.length;
+  const r = shotRect(FULL, H / 2, 1000);
+  drawShot(shots[FLASH[k]], FULL, r, 0.3, ((k % 3) - 1) * 0.03, 1.05 + pulse(t) * 0.04);
+  ctx.fillStyle = 'rgba(15,22,19,0.62)'; ctx.fillRect(0, 0, W, H);
+  const cur = [...RECAP].reverse().find((x) => t >= x.at);
+  if (cur) words(cur.text, W / 2, 1000, cur.text === "Who's in?" ? 210 : 128, t - cur.at, { color: cur.text === "Who's in?" ? YELLOW : INK, stagger: 0.07 });
+}
+
+function drawOutro(t) {
+  const lt = t - T_OUT;
+  const s = eBack(lt / 0.7);
+  ctx.save();
+  ctx.translate(W / 2, 880); ctx.scale(s, s); ctx.rotate(-0.035);
+  ctx.font = `700 210px ${HAND}`; ctx.fillStyle = YELLOW; ctx.textAlign = 'center';
+  ctx.fillText('Coming', 0, -90); ctx.fillText('soon.', 0, 120);
+  ctx.restore();
+  strokePartial(underlinePoints({ x: W / 2 - 280, y: 1010, w: 560, h: 40 }), (lt - 0.6) / 0.7, RED, 14);
+  if (lt > 1.3) words("Who's In? The final-week playoff simulator.", W / 2, 1220, 60, lt - 1.3, { font: UI, weight: 700, color: INK, stagger: 0.05 });
+  if (lt > 2.2) words('Ready for the final week of the regular season.', W / 2, 1380, 50, lt - 2.2, { font: UI, weight: 500, color: MUTED, stagger: 0.04 });
+  if (lt > 3.0) {
+    ctx.save(); ctx.globalAlpha = clamp((lt - 3.0) / 0.6);
+    ctx.font = `500 34px ${UI}`; ctx.fillStyle = MUTED; ctx.textAlign = 'center';
+    ctx.fillText('Screens show a replay of ShivaNout Redraft 2025, week 14.', W / 2, 1760);
+    ctx.restore();
+  }
+  if (t > END - 1.5) { ctx.fillStyle = `rgba(0,0,0,${clamp((t - (END - 1.5)) / 1.5)})`; ctx.fillRect(0, 0, W, H); }
+}
+
+function drawFrame(t) {
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.drawImage(tex, 0, 0);
+  if (t < 0) { ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H); return; }
+  if (t >= T_FEAT && t < T_RECAP) {
+    ctx.save(); ctx.font = `700 56px ${HAND}`; ctx.fillStyle = INK; ctx.globalAlpha = 0.9; ctx.textAlign = 'center';
+    ctx.fillText("Who's In?", W / 2, 1830); ctx.restore();
+  }
+  if (t < T_TITLE) drawIntro(t);
+  else if (t < T_FEAT) drawTitle(t);
+  else if (t < T_RECAP) { const f = FEATURES.find((x) => t >= x.t0 && t < x.t1); if (f) drawFeature(f, t); }
+  else if (t < T_OUT) drawRecap(t);
+  else drawOutro(t);
+  for (const hit of [T_TITLE, T_OUT]) if (t >= hit && t < hit + 0.6) { ctx.fillStyle = `rgba(255,255,255,${0.5 * (1 - (t - hit) / 0.6)})`; ctx.fillRect(0, 0, W, H); }
+}
+
+// ───────────────────────── Music (original, synthesised) ─────────────────────────
+// A cinematic trailer cue in D minor at 96 BPM: strings, taiko, braams, choir and a horn theme.
+let ac, master, revSend, noiseBuf, mediaDest, drive;
+const hz = (m) => 440 * Math.pow(2, (m - 69) / 12);
+
+// The score is too heavy to synthesise live, so it is rendered offline first and then played back.
+function setupAudio() {
+  ac = new OfflineAudioContext(2, 48000 * (END + 1), 48000);
+  const comp = ac.createDynamicsCompressor();
+  comp.threshold.value = -16; comp.ratio.value = 3.5; comp.attack.value = 0.01; comp.release.value = 0.25;
+  master = ac.createGain(); master.gain.value = 0.8;
+  master.connect(comp); comp.connect(ac.destination);
+  // Big hall reverb from a generated impulse.
+  const conv = ac.createConvolver();
+  const len = ac.sampleRate * 4.5, imp = ac.createBuffer(2, len, ac.sampleRate);
+  for (let ch = 0; ch < 2; ch++) { const d = imp.getChannelData(ch); for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 3.2); }
+  conv.buffer = imp;
+  revSend = ac.createGain(); revSend.gain.value = 0.5; revSend.connect(conv); conv.connect(master);
+  noiseBuf = ac.createBuffer(1, ac.sampleRate * 3, ac.sampleRate);
+  const nd = noiseBuf.getChannelData(0); for (let i = 0; i < nd.length; i++) nd[i] = Math.random() * 2 - 1;
+  // Soft saturation for the braams.
+  drive = new Float32Array(1024);
+  for (let i = 0; i < 1024; i++) { const x = (i / 1023) * 2 - 1; drive[i] = Math.tanh(x * 3); }
+}
+const out = (node, gain, send) => {
+  const g = ac.createGain(); g.gain.value = gain; node.connect(g); g.connect(master);
+  if (send) { const s = ac.createGain(); s.gain.value = send; node.connect(s); s.connect(revSend); }
+};
+function noiseHit(t, dur, type, freq, q, peak, decay, send = 0.3) {
+  const s = ac.createBufferSource(); s.buffer = noiseBuf;
+  const f = ac.createBiquadFilter(); f.type = type; f.frequency.value = freq; f.Q.value = q;
+  const g = ac.createGain(); g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(peak, t + 0.004); g.gain.exponentialRampToValueAtTime(0.0001, t + decay);
+  s.connect(f); f.connect(g); out(g, 1, send);
+  s.start(t, Math.random() * 2); s.stop(t + dur);
+}
+function taiko(t, peak = 1, pitch = 1) {
+  const o = ac.createOscillator(), g = ac.createGain();
+  o.frequency.setValueAtTime(120 * pitch, t); o.frequency.exponentialRampToValueAtTime(48 * pitch, t + 0.25);
+  g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(peak, t + 0.005); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.9);
+  o.connect(g); out(g, 1, 0.35); o.start(t); o.stop(t + 1);
+  noiseHit(t, 0.3, 'lowpass', 900, 0.7, 0.5 * peak, 0.18, 0.4);
+}
+const tom = (t, peak = 0.6) => taiko(t, peak, 1.9);
+function bigSnare(t, peak = 0.7) {
+  noiseHit(t, 0.8, 'bandpass', 1400, 0.8, peak, 0.45, 0.9);
+  const o = ac.createOscillator(), g = ac.createGain(); o.frequency.setValueAtTime(220, t); o.frequency.exponentialRampToValueAtTime(140, t + 0.1);
+  g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(peak * 0.6, t + 0.003); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.25);
+  o.connect(g); out(g, 1, 0.6); o.start(t); o.stop(t + 0.3);
+}
+function swell(tEnd, dur, peak = 0.35) {
+  // Reverse-cymbal style rise into a downbeat.
+  const s = ac.createBufferSource(); s.buffer = noiseBuf; s.loop = true;
+  const f = ac.createBiquadFilter(); f.type = 'highpass'; f.frequency.setValueAtTime(1500, tEnd - dur); f.frequency.exponentialRampToValueAtTime(6000, tEnd);
+  const g = ac.createGain(); g.gain.setValueAtTime(0.0001, tEnd - dur); g.gain.exponentialRampToValueAtTime(peak, tEnd - 0.02); g.gain.linearRampToValueAtTime(0.0001, tEnd);
+  s.connect(f); f.connect(g); out(g, 1, 0.5); s.start(tEnd - dur); s.stop(tEnd);
+}
+function crash(t, peak = 0.3) { noiseHit(t, 3, 'highpass', 4500, 0.5, peak, 2.6, 0.8); }
+function braam(t, rootMidi, dur = 3.2, peak = 0.9) {
+  const ws = ac.createWaveShaper(); ws.curve = drive;
+  const f = ac.createBiquadFilter(); f.type = 'lowpass'; f.Q.value = 6;
+  f.frequency.setValueAtTime(120, t); f.frequency.exponentialRampToValueAtTime(2200, t + 0.35); f.frequency.exponentialRampToValueAtTime(260, t + dur);
+  const g = ac.createGain(); g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(peak, t + 0.06); g.gain.setValueAtTime(peak, t + dur * 0.5); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  for (const [n, d] of [[rootMidi - 12, 0], [rootMidi, -8], [rootMidi, 8], [rootMidi + 7, 5], [rootMidi + 12, -5]]) {
+    const o = ac.createOscillator(); o.type = 'sawtooth'; o.frequency.value = hz(n); o.detune.value = d;
+    const og = ac.createGain(); og.gain.value = 0.18; o.connect(og); og.connect(ws); o.start(t); o.stop(t + dur + 0.1);
+  }
+  ws.connect(f); f.connect(g); out(g, 0.9, 0.7);
+  // Sub boom underneath.
+  const s = ac.createOscillator(), sg = ac.createGain(); s.frequency.setValueAtTime(70, t); s.frequency.exponentialRampToValueAtTime(30, t + 1.5);
+  sg.gain.setValueAtTime(0.0001, t); sg.gain.exponentialRampToValueAtTime(0.9, t + 0.01); sg.gain.exponentialRampToValueAtTime(0.0001, t + 2.2);
+  s.connect(sg); out(sg, 1, 0); s.start(t); s.stop(t + 2.3);
+  crash(t, 0.25);
+}
+function strings(t, notes, dur, peak = 0.5, bright = 2200) {
+  const bus = ac.createGain(); bus.gain.setValueAtTime(0.0001, t); bus.gain.linearRampToValueAtTime(peak, t + Math.min(0.9, dur * 0.35));
+  bus.gain.setValueAtTime(peak, t + dur * 0.75); bus.gain.linearRampToValueAtTime(0.0001, t + dur);
+  const f = ac.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = bright; f.Q.value = 0.7;
+  bus.connect(f); out(f, 1, 0.9);
+  for (const n of notes) for (const d of [-12, -4, 4, 12]) {
+    const o = ac.createOscillator(); o.type = 'sawtooth'; o.frequency.value = hz(n); o.detune.value = d;
+    const lfo = ac.createOscillator(), lg = ac.createGain(); lfo.frequency.value = 4.5 + Math.random(); lg.gain.value = 6; lfo.connect(lg); lg.connect(o.detune);
+    const og = ac.createGain(); og.gain.value = 0.5 / notes.length / 4;
+    o.connect(og); og.connect(bus); o.start(t); lfo.start(t); o.stop(t + dur + 0.1); lfo.stop(t + dur + 0.1);
+  }
+}
+function choir(t, notes, dur, peak = 0.35) {
+  // Saws through "ah" formants with vibrato.
+  const bus = ac.createGain(); bus.gain.setValueAtTime(0.0001, t); bus.gain.linearRampToValueAtTime(peak, t + 1.0);
+  bus.gain.setValueAtTime(peak, t + dur * 0.7); bus.gain.linearRampToValueAtTime(0.0001, t + dur);
+  for (const [fq, g] of [[750, 1], [1150, 0.6], [2600, 0.25]]) {
+    const f = ac.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = fq; f.Q.value = 6;
+    const fg = ac.createGain(); fg.gain.value = g * 2.2; bus.connect(f); f.connect(fg); out(fg, 1, 1.2);
+  }
+  for (const n of notes) for (const d of [-9, 0, 9]) {
+    const o = ac.createOscillator(); o.type = 'sawtooth'; o.frequency.value = hz(n); o.detune.value = d;
+    const lfo = ac.createOscillator(), lg = ac.createGain(); lfo.frequency.value = 5 + Math.random() * 0.6; lg.gain.value = 10; lfo.connect(lg); lg.connect(o.detune);
+    const og = ac.createGain(); og.gain.value = 0.4 / notes.length / 3;
+    o.connect(og); og.connect(bus); o.start(t); lfo.start(t); o.stop(t + dur + 0.1); lfo.stop(t + dur + 0.1);
+  }
+}
+function ostinato(t, midi, peak = 0.12) {
+  const o = ac.createOscillator(); o.type = 'sawtooth'; o.frequency.value = hz(midi);
+  const o2 = ac.createOscillator(); o2.type = 'sawtooth'; o2.frequency.value = hz(midi); o2.detune.value = 9;
+  const f = ac.createBiquadFilter(); f.type = 'lowpass'; f.frequency.setValueAtTime(2600, t); f.frequency.exponentialRampToValueAtTime(500, t + 0.14); f.Q.value = 1;
+  const g = ac.createGain(); g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(peak, t + 0.008); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.16);
+  o.connect(f); o2.connect(f); f.connect(g); out(g, 1, 0.3); o.start(t); o2.start(t); o.stop(t + 0.2); o2.stop(t + 0.2);
+}
+function horn(t, midi, dur, peak = 0.3) {
+  const f = ac.createBiquadFilter(); f.type = 'lowpass'; f.Q.value = 1.5;
+  f.frequency.setValueAtTime(500, t); f.frequency.linearRampToValueAtTime(1900, t + 0.18); f.frequency.linearRampToValueAtTime(1300, t + dur);
+  const g = ac.createGain(); g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(peak, t + 0.12); g.gain.setValueAtTime(peak, t + dur * 0.8); g.gain.linearRampToValueAtTime(0.0001, t + dur);
+  for (const [n, d, ty] of [[midi, -6, 'sawtooth'], [midi, 6, 'sawtooth'], [midi - 12, 0, 'square']]) {
+    const o = ac.createOscillator(); o.type = ty; o.frequency.value = hz(n); o.detune.value = d;
+    const lfo = ac.createOscillator(), lg = ac.createGain(); lfo.frequency.value = 5.2; lg.gain.setValueAtTime(0, t); lg.gain.linearRampToValueAtTime(12, t + dur); lfo.connect(lg); lg.connect(o.detune);
+    const og = ac.createGain(); og.gain.value = ty === 'square' ? 0.12 : 0.22;
+    o.connect(og); og.connect(f); o.start(t); lfo.start(t); o.stop(t + dur + 0.05); lfo.stop(t + dur + 0.05);
+  }
+  f.connect(g); out(g, 1, 0.8);
+}
+function bassNote(t, midi, dur, peak = 0.35) {
+  const o = ac.createOscillator(); o.type = 'sawtooth'; o.frequency.value = hz(midi);
+  const s = ac.createOscillator(); s.type = 'sine'; s.frequency.value = hz(midi - 12);
+  const f = ac.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 380;
+  const g = ac.createGain(); g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(peak, t + 0.01); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  o.connect(f); s.connect(f); f.connect(g); out(g, 1, 0.1); o.start(t); s.start(t); o.stop(t + dur + 0.05); s.stop(t + dur + 0.05);
+}
+function riser(t, dur, peak = 0.3) {
+  const s = ac.createBufferSource(); s.buffer = noiseBuf; s.loop = true;
+  const f = ac.createBiquadFilter(); f.type = 'bandpass'; f.Q.value = 2.5;
+  f.frequency.setValueAtTime(250, t); f.frequency.exponentialRampToValueAtTime(7000, t + dur);
+  const g = ac.createGain(); g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(peak, t + dur);
+  s.connect(f); f.connect(g); out(g, 1, 0.6); s.start(t); s.stop(t + dur);
+  // A rising string glissando on top.
+  const o = ac.createOscillator(); o.type = 'sawtooth'; o.frequency.setValueAtTime(hz(50), t); o.frequency.exponentialRampToValueAtTime(hz(74), t + dur);
+  const og = ac.createGain(); og.gain.setValueAtTime(0.0001, t); og.gain.exponentialRampToValueAtTime(0.08, t + dur);
+  const of = ac.createBiquadFilter(); of.type = 'lowpass'; of.frequency.value = 2500;
+  o.connect(of); of.connect(og); out(og, 1, 0.8); o.start(t); o.stop(t + dur);
+}
+
+// D minor. Verse: Dm – Bb – F – C. Climax: Dm – Bb – Gm – A.
+const CH = {
+  Dm: { root: 38, notes: [50, 57, 62, 65], arp: [62, 69, 65, 69] },
+  Bb: { root: 34, notes: [46, 53, 58, 62], arp: [58, 65, 62, 65] },
+  F: { root: 41, notes: [53, 57, 60, 65], arp: [60, 65, 69, 65] },
+  C: { root: 36, notes: [48, 55, 60, 64], arp: [60, 67, 64, 67] },
+  Gm: { root: 43, notes: [55, 58, 62, 67], arp: [62, 67, 70, 67] },
+  A: { root: 45, notes: [57, 61, 64, 69], arp: [61, 69, 64, 69] },
+};
+const VERSE = ['Dm', 'Bb', 'F', 'C'], CLIMAX = ['Dm', 'Bb', 'Gm', 'A'];
+// Horn theme, [midi, beats] per chord bar.
+const THEME = { Dm: [[74, 2], [77, 1], [76, 1]], Bb: [[74, 2], [72, 1], [70, 1]], F: [[69, 2], [72, 1], [77, 1]], C: [[76, 3], [79, 1]], Gm: [[82, 2], [81, 1], [79, 1]], A: [[81, 2], [76, 1], [73, 1]] };
+
+function scheduleSong(T) {
+  const at = (bar, beat = 0) => T + bar * BAR + beat * BEAT;
+  // Intro (bars 0–1): low drone and string swell, ticking ostinato, rising into the title.
+  strings(at(0), [38, 50, 57], BAR * 2, 0.45, 900);
+  for (let s = 0; s < 32; s++) ostinato(at(0, s / 4), [62, 69, 65, 69][s % 4], 0.03 + s * 0.003);
+  taiko(at(0), 0.5); taiko(at(1), 0.6);
+  riser(at(0, 2), BAR * 1.5, 0.3); swell(at(2), BAR);
+  for (let i = 0; i < 8; i++) tom(at(1, 2 + i / 4), 0.2 + i * 0.06);
+
+  const bars = Math.round((END - 2) / BAR);
+  for (let bar = 2; bar < bars; bar++) {
+    const sec = bar * BAR;
+    const climax = sec >= 52.5 && sec < T_OUT;
+    const name = (climax ? CLIMAX : VERSE)[bar % 4];
+    const c = CH[name];
+    if (sec >= T_OUT) {
+      // Outro: final braam and choir, then it rings out.
+      if (sec === T_OUT) {
+        braam(at(bar), 38, 5, 1); choir(at(bar), [62, 65, 69, 74], 7, 0.4); strings(at(bar), [50, 57, 62, 65, 69], 7, 0.5, 2600);
+        taiko(at(bar), 1); taiko(at(bar, 0.5), 0.6); taiko(at(bar, 1), 0.8);
+      }
+      continue;
+    }
+    if (sec === T_TITLE) { braam(at(bar), 38, 4.5, 1); }
+    // Title (bars 2–3): wide chords and slow taiko.
+    const title = sec < T_FEAT;
+    const build = sec >= 35 && sec < 52.5;
+    const recap = sec >= T_RECAP;
+    strings(at(bar), c.notes, BAR, title ? 0.45 : 0.5, climax || recap ? 3200 : 2200);
+    // Bass.
+    if (!title) for (let e = 0; e < 8; e++) bassNote(at(bar, e / 2), c.root, BEAT * 0.45, e % 2 ? 0.22 : 0.32);
+    else bassNote(at(bar), c.root, BAR, 0.4);
+    // Ostinato strings: 16ths after the title.
+    if (!title) for (let s = 0; s < 16; s++) ostinato(at(bar, s / 4), c.arp[s % 4] + (climax || recap ? 12 : 0), climax ? 0.1 : 0.08);
+    // Drums: half-time epic pattern.
+    taiko(at(bar), 1);
+    if (title) { taiko(at(bar, 2), 0.7); }
+    else {
+      taiko(at(bar, 1.5), 0.55); bigSnare(at(bar, 2), climax ? 0.8 : 0.6); taiko(at(bar, 2.75), 0.5);
+      if (build || climax || recap) { tom(at(bar, 3), 0.5); tom(at(bar, 3.5), 0.55); }
+      if (climax || recap) { taiko(at(bar, 0.75), 0.5); for (let s = 0; s < 4; s++) noiseHit(at(bar, s), 0.1, 'highpass', 8000, 0.7, 0.06, 0.05, 0.1); }
+    }
+    // Choir from the build on.
+    if (build || climax || recap) choir(at(bar), c.notes.map((n) => n + 12).slice(1), BAR, climax ? 0.42 : 0.3);
+    // Horn theme in the build and climax.
+    if (build || climax) {
+      let b = 0;
+      for (const [n, len] of THEME[name]) { horn(at(bar, b), n - (climax ? 0 : 12), len * BEAT * 0.98, climax ? 0.32 : 0.26); b += len; }
+    }
+    // Cymbal swells into each 4-bar phrase and section changes.
+    if ((bar + 1) % 4 === 0) swell(at(bar + 1), BAR * 0.75, 0.3);
+    if (bar % 4 === 0) crash(at(bar), 0.22);
+    // Section changes get a braam.
+    if (sec === 35 || sec === 52.5) braam(at(bar), 38, 3, 0.75);
+    // Recap: tom rolls and a riser into the outro.
+    if (recap) { for (let i = 0; i < 16; i++) tom(at(bar, i / 4), 0.25 + i * 0.03); riser(at(bar), BAR, 0.35); }
+  }
+}
+
+// ───────────────────────── Playback and recording ─────────────────────────
+let T0 = null, running = false, recorder = null, clock = null, songBuf = null;
+async function renderSong() {
+  if (songBuf) return songBuf;
+  statusEl.textContent = 'Rendering music…';
+  setupAudio();
+  scheduleSong(0);
+  const buf = await ac.startRendering();
+  // Soft-limit the peaks so the big hits saturate instead of clipping.
+  for (let ch = 0; ch < buf.numberOfChannels; ch++) {
+    const d = buf.getChannelData(ch);
+    for (let i = 0; i < d.length; i++) d[i] = Math.tanh(d[i] * 0.95);
+  }
+  songBuf = buf;
+  return songBuf;
+}
+function loop() {
+  if (!running) return;
+  const t = clock.currentTime - T0;
+  drawFrame(t);
+  if (t > END + 0.3) { running = false; if (recorder) recorder.stop(); else statusEl.textContent = 'Preview finished.'; return; }
+  requestAnimationFrame(loop);
+}
+async function start(record) {
+  if (running) return;
+  if (clock) await clock.close();
+  clock = new AudioContext({ sampleRate: 48000 });
+  await clock.resume();
+  const buf = await renderSong();
+  mediaDest = clock.createMediaStreamDestination();
+  const src = clock.createBufferSource(); src.buffer = buf;
+  src.connect(clock.destination); src.connect(mediaDest);
+  T0 = clock.currentTime + 0.4;
+  src.start(T0);
+  if (record) {
+    const vs = cv.captureStream(30);
+    const stream = new MediaStream([...vs.getVideoTracks(), ...mediaDest.stream.getAudioTracks()]);
+    const types = ['video/mp4;codecs=avc1.4D0033,mp4a.40.2', 'video/mp4;codecs=avc1.42E033,mp4a.40.2', 'video/webm;codecs=vp8,opus'];
+    const mime = types.find((m) => MediaRecorder.isTypeSupported(m));
+    const ext = mime.startsWith('video/mp4') ? 'mp4' : 'webm';
+    const chunks = [];
+    recorder = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 14_000_000, audioBitsPerSecond: 256_000 });
+    recorder.ondataavailable = (e) => e.data.size && chunks.push(e.data);
+    recorder.onstop = async () => {
+      const blob = new Blob(chunks, { type: mime });
+      statusEl.textContent = `Saving ${(blob.size / 1e6).toFixed(1)} MB…`;
+      const r = await fetch(`/save?name=whos-in-promo.${ext}`, { method: 'POST', body: blob });
+      statusEl.textContent = r.ok ? `Saved whos-in-promo.${ext} (${mime}).` : 'Save failed.';
+      window.__done = { ok: r.ok, size: blob.size, mime };
+      recorder = null;
+    };
+    recorder.start(1000);
+    statusEl.textContent = `Recording (${mime})…`;
+  } else statusEl.textContent = 'Previewing…';
+  running = true;
+  requestAnimationFrame(loop);
+}
+document.getElementById('play').onclick = () => start(false);
+document.getElementById('rec').onclick = () => start(true);
+// For checking single frames: window.seek(seconds).
+window.seek = (t) => drawFrame(t);
+
+Promise.all([
+  ...Array.from({ length: 15 }, (_, i) => loadImg(`s${String(i + 1).padStart(2, '0')}`)),
+  document.fonts.load(`700 100px ${HAND}`), document.fonts.load(`600 50px ${UI}`), document.fonts.load(`700 50px ${UI}`), document.fonts.load(`500 50px ${UI}`),
+]).then(async () => { drawFrame(8); await renderSong(); statusEl.textContent = 'Ready.'; window.__ready = true; }).catch((e) => (statusEl.textContent = 'Load error: ' + e));
+</script>
+</body>
+</html>
+<script>
+// Debug: show a strip of frames at the given times over the page.
+window.contact = (times) => {
+  let ov = document.getElementById('ov');
+  if (!ov) { ov = document.createElement('div'); ov.id = 'ov'; ov.style.cssText = 'position:fixed;inset:0;background:#000;display:flex;flex-wrap:wrap;gap:4px;padding:4px;z-index:9;align-content:flex-start'; document.body.appendChild(ov); }
+  ov.innerHTML = '';
+  for (const t of times) {
+    drawFrame(t);
+    const im = new Image(); im.src = cv.toDataURL('image/jpeg', 0.8); im.style.cssText = 'height:calc(50vh - 8px)';
+    ov.appendChild(im);
+  }
+  return times.length;
+};
+window.hideContact = () => document.getElementById('ov')?.remove();
+</script>
