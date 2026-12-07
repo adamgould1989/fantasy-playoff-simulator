@@ -12,6 +12,8 @@ interface Props {
   overrides: Overrides;
   scen: ScenarioResult | null;
   inNow: RosterId[];
+  /** How many of the top seeds get a first-round bye. */
+  byes: number;
   myTeam: RosterId | null;
   onChange: (id: number, o: Override | undefined) => void;
   onReset: () => void;
@@ -45,7 +47,7 @@ function ScoreEditor({ m, o, teams, onSave }: { m: FinalMatchup; o?: Override; t
   );
 }
 
-function MatchupCard(props: { m: FinalMatchup; k: number } & Omit<Props, 'onReset' | 'inNow'>) {
+function MatchupCard(props: { m: FinalMatchup; k: number } & Omit<Props, 'onReset' | 'inNow' | 'byes'>) {
   const { m, league, mode, teams, overrides, scen, myTeam, onChange } = props;
   const [editing, setEditing] = useState(false);
   const o = overrides[m.id];
@@ -121,16 +123,17 @@ function MatchupCard(props: { m: FinalMatchup; k: number } & Omit<Props, 'onRese
 }
 
 export function Week(props: Props) {
-  const { league, teams, overrides, inNow, myTeam, onReset } = props;
+  const { league, teams, overrides, inNow, byes, myTeam, onReset } = props;
   const picks = Object.keys(overrides).length;
   return (
     <section class="panel" aria-labelledby="week-h">
       <div class="in-now">
         <h2 id="week-h" class="hand">If it ended like this</h2>
         <ol class="in-list">
-          {inNow.map((id) => (
-            <li key={id} class={id === myTeam ? 'is-me' : ''}>
+          {inNow.map((id, k) => (
+            <li key={id} class={`${id === myTeam ? 'is-me' : ''}${k < byes ? ' has-bye' : ''}`}>
               {teams.get(id)?.name}
+              {k < byes && <span class="bye-tag">bye</span>}
             </li>
           ))}
         </ol>

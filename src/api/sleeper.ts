@@ -60,6 +60,16 @@ export function toGame(week: number, m: FinalMatchup): Game {
 
 const played = (week: FinalMatchup[]) => week.some((m) => m.pa > 0 || m.pb > 0);
 
+/**
+ * Sleeper fills the first playoff round up to a power of two with byes for the top seeds:
+ * 6 teams means the top 2 get a bye; 4 or 8 teams means none.
+ */
+export function byeCount(playoffTeams: number): number {
+  if (playoffTeams < 2) return 0;
+  const bracket = 2 ** Math.ceil(Math.log2(playoffTeams));
+  return bracket - playoffTeams;
+}
+
 export function weekStatus(
   openWeek: number,
   leagueSeason: string,
@@ -129,6 +139,7 @@ export async function loadLeague(leagueId: string, requestedWeek?: number): Prom
     finalWeek,
     openWeek,
     playoffTeams: Number(league.settings?.playoff_teams) || 6,
+    byes: byeCount(Number(league.settings?.playoff_teams) || 6),
     teams,
     games,
     unplayedWeeks,
