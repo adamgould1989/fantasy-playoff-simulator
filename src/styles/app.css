@@ -817,6 +817,11 @@ select {
   font-weight: 600;
 }
 
+/* One result per line; "and" leads each line after the first. */
+.lit {
+  display: block;
+}
+
 .and {
   color: var(--muted);
   font-weight: 400;
@@ -829,11 +834,19 @@ select {
   color: var(--muted);
 }
 
-.rivals {
-  display: block;
-  margin: 4px 0 0 15px;
+.points-need {
+  margin: 6px 0 0 15px;
   color: var(--muted);
   font-size: 0.9375rem;
+}
+
+.points-need p {
+  margin: 0;
+}
+
+.points-need ul {
+  margin: 2px 0 0;
+  padding-left: 18px;
 }
 
 .rooting {
