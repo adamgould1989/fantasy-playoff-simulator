@@ -9,15 +9,21 @@ import { Table } from './Table.tsx';
 import { Week } from './Week.tsx';
 import { Paths } from './Paths.tsx';
 
-// `hidden` keeps a league out of the switcher (it still loads from a direct #l= link).
+// `hidden` keeps a league out of the switcher (it still loads from a direct #l= link,
+// unless LOCKED is on).
 const PRESETS = [
   { id: '1312885134466256896', label: 'Redraft 2026', hidden: false },
-  { id: '1312401717450522624', label: 'Dynasty 2026', hidden: false },
-  { id: '1233074781964750848', label: 'Redraft 2025', hidden: false },
-  { id: '1180474001524310016', label: 'Dynasty 2025', hidden: false },
+  { id: '1312401717450522624', label: 'Dynasty 2026', hidden: true },
+  { id: '1233074781964750848', label: 'Redraft 2025', hidden: true },
+  { id: '1180474001524310016', label: 'Dynasty 2025', hidden: true },
 ];
+// While LOCKED, only the visible presets can be opened: the "Other league ID" box is gone,
+// and #l= links or saved choices for any other league fall back to the first visible preset.
+// Set to false (and unhide presets) to bring the other leagues back.
+const LOCKED = true;
 const VISIBLE = PRESETS.filter((p) => !p.hidden);
 const HIDDEN_IDS = new Set(PRESETS.filter((p) => p.hidden).map((p) => p.id));
+const allowed = (id: string | null | undefined): id is string => !!id && (!LOCKED || VISIBLE.some((p) => p.id === id));
 
 type Tab = 'table' | 'week' | 'paths';
 
@@ -41,14 +47,17 @@ const store = {
 
 const initial = readUrl();
 const saved = store.get('league');
-const startLeague = initial.league ?? (saved && !HIDDEN_IDS.has(saved) ? saved : VISIBLE[0].id);
+const fromUrl = allowed(initial.league) ? initial.league : undefined;
+const startLeague = fromUrl ?? (allowed(saved) && !HIDDEN_IDS.has(saved) ? saved : VISIBLE[0].id);
+// A link to a league we no longer open carries picks and a team for that league: drop them.
+const urlKept = !initial.league || fromUrl !== undefined;
 
 export function App() {
   const [leagueId, setLeagueId] = useState(startLeague);
   const [pickedMode, setMode] = useState<ReplayMode>(initial.mode ?? 'blank');
-  const [overrides, setOverrides] = useState<Overrides>(initial.overrides);
+  const [overrides, setOverrides] = useState<Overrides>(urlKept ? initial.overrides : {});
   const [myTeam, setMyTeam] = useState<RosterId | null>(
-    initial.team ?? (Number(store.get(`team:${startLeague}`)) || null),
+    (urlKept ? initial.team : undefined) ?? (Number(store.get(`team:${startLeague}`)) || null),
   );
   const [tab, setTab] = useState<Tab>('table');
   const [league, setLeague] = useState<League | null>(null);
@@ -86,7 +95,7 @@ export function App() {
   }, [leagueId, mode, myTeam, overrides, league]);
 
   const switchLeague = (id: string) => {
-    if (id === leagueId) return;
+    if (id === leagueId || !allowed(id)) return;
     setLeague(null);
     setOverrides({});
     setMyTeam(Number(store.get(`team:${id}`)) || null);
@@ -179,21 +188,23 @@ export function App() {
               {p.label}
             </button>
           ))}
-          <form
-            class="other"
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (/^\d{6,}$/.test(otherId.trim())) switchLeague(otherId.trim());
-            }}
-          >
-            <input
-              inputMode="numeric"
-              placeholder="Other league ID"
-              aria-label="Other Sleeper league ID"
-              value={otherId}
-              onInput={(e) => setOtherId((e.target as HTMLInputElement).value)}
-            />
-          </form>
+          {!LOCKED && (
+            <form
+              class="other"
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (/^\d{6,}$/.test(otherId.trim())) switchLeague(otherId.trim());
+              }}
+            >
+              <input
+                inputMode="numeric"
+                placeholder="Other league ID"
+                aria-label="Other Sleeper league ID"
+                value={otherId}
+                onInput={(e) => setOtherId((e.target as HTMLInputElement).value)}
+              />
+            </form>
+          )}
         </nav>
 
         {league && (
