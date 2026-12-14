@@ -9,11 +9,12 @@ import { Table } from './Table.tsx';
 import { Week } from './Week.tsx';
 import { Paths } from './Paths.tsx';
 
+// The first visible preset is the default league: a link with no #l= always opens it.
 // `hidden` keeps a league out of the switcher (it still loads from a direct #l= link,
 // unless LOCKED is on).
 const PRESETS = [
+  { id: '1312401717450522624', label: 'Dynasty 2026', hidden: false },
   { id: '1312885134466256896', label: 'Redraft 2026', hidden: false },
-  { id: '1312401717450522624', label: 'Dynasty 2026', hidden: true },
   { id: '1233074781964750848', label: 'Redraft 2025', hidden: true },
   { id: '1180474001524310016', label: 'Dynasty 2025', hidden: true },
 ];
@@ -22,7 +23,6 @@ const PRESETS = [
 // Set to false (and unhide presets) to bring the other leagues back.
 const LOCKED = true;
 const VISIBLE = PRESETS.filter((p) => !p.hidden);
-const HIDDEN_IDS = new Set(PRESETS.filter((p) => p.hidden).map((p) => p.id));
 const allowed = (id: string | null | undefined): id is string => !!id && (!LOCKED || VISIBLE.some((p) => p.id === id));
 
 type Tab = 'table' | 'week' | 'paths';
@@ -46,9 +46,8 @@ const store = {
 };
 
 const initial = readUrl();
-const saved = store.get('league');
 const fromUrl = allowed(initial.league) ? initial.league : undefined;
-const startLeague = fromUrl ?? (allowed(saved) && !HIDDEN_IDS.has(saved) ? saved : VISIBLE[0].id);
+const startLeague = fromUrl ?? VISIBLE[0].id;
 // A link to a league we no longer open carries picks and a team for that league: drop them.
 const urlKept = !initial.league || fromUrl !== undefined;
 
@@ -77,7 +76,6 @@ export function App() {
         setLeague(l);
         if (!keepOverrides || firstLoad) requestAnimationFrame(() => window.scrollTo(0, 0));
         if (!keepOverrides) setOverrides({});
-        store.set('league', leagueId);
       })
       .catch((e: Error) => setError(e.message))
       .finally(() => setLoading(false));
